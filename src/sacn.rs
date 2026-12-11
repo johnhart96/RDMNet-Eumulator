@@ -288,12 +288,14 @@ pub fn spawn(
                 .recv_from(&mut buf)
                 .ok()
                 .and_then(|(n, _)| parse(&buf[..n]));
-            let patched: BTreeSet<u16> = lock(&node)
-                .endpoints
-                .iter()
-                .filter(|e| e.enabled && e.universe != 0)
-                .map(|e| e.universe)
-                .collect();
+            let patched: BTreeSet<u16> = {
+                let n = lock(&node);
+                n.endpoints
+                    .iter()
+                    .filter(|e| n.online && e.enabled && e.universe != 0)
+                    .map(|e| e.universe)
+                    .collect()
+            };
             let now = Instant::now();
             match packet {
                 Some(Packet::Data(p)) if patched.contains(&p.universe) => {

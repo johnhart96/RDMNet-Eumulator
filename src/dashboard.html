@@ -21,6 +21,14 @@
   .fixture.overlap { border-color: #c60; }
   .fixture input, .fixture select { width: 100%; box-sizing: border-box; }
   .fixture label input { width: 5.5em; }
+  .fixture.faulty { border-color: #d33; }
+  .fixture.offline { border-style: dashed; border-color: #666; }
+  .fixture.offline .lamp, .fixture.offline .position, .fixture.offline [data-f="channels"] { opacity: .3; }
+  .fixture label input[type=checkbox], .fault input { width: auto; }
+  .fixture .fault { display: flex; font-size: 12px; color: #ccc; }
+  .faultText { color: #f77; }
+  #status { margin-right: 8px; }
+  .offlineNode { color: #f77; }
   .lamp { height: 36px; border-radius: 4px; border: 1px solid #333; position: relative; overflow: hidden; }
   .beam { position: absolute; inset: 0; }
   .beam.strobe { animation: strobe var(--period) steps(1) infinite; }
@@ -42,7 +50,7 @@
 </head>
 <body>
 <input id="title" class="title" maxlength="32" aria-label="Node name">
-<div id="status" class="dim">Loading…</div>
+<div><span id="status" class="dim">Loading…</span><button id="power" hidden></button></div>
 <div id="ports"></div>
 <div id="error" class="error" hidden></div>
 <script>
@@ -135,6 +143,10 @@ function build(s) {
           <select data-f="mode" aria-label="Mode">${f.modes.map((m, i) => `<option value="${i + 1}">${esc(m)}</option>`).join('')}</select>
           <label>Address <input data-f="address" type="number" min="1" max="512"></label>
           <div class="small" data-f="channels"></div>
+          <div class="small faultText" data-f="faultText"></div>
+          <details><summary class="dim small" data-f="faultCount">Faults</summary>${s.faultTypes.map(t => `
+            <label class="fault"><input type="checkbox" data-fault="${t.key}"> ${esc(t.name)} <span class="dim">(${t.severity})</span></label>`).join('')}</details>
+          <label><input data-f="online" type="checkbox"> Online</label>
           <button data-f="remove">Remove</button>
         </div>`).join('')}</div>
       <div class="add">
@@ -167,6 +179,10 @@ function build(s) {
     $(card, 'mode').onchange = e => send({action: 'fixture', uid, mode: Number(e.target.value)});
     $(card, 'address').onchange = e => send({action: 'fixture', uid, address: Number(e.target.value)});
     $(card, 'remove').onclick = () => send({action: 'remove-fixture', uid});
+    $(card, 'online').onchange = e => send({action: 'fixture-online', uid, online: e.target.checked});
+    for (const box of card.querySelectorAll('[data-fault]')) {
+      box.onchange = e => send({action: 'fault', uid, fault: box.dataset.fault, active: e.target.checked});
+    }
   }
 }
 
@@ -188,8 +204,14 @@ function render(s) {
   const title = document.getElementById('title');
   show(title, s.label);
   title.classList.toggle('identify', s.identify);
-  document.getElementById('status').textContent =
-    `UID ${s.uid} · scope "${s.scope}" · ` + (s.broker ? `connected to broker ${s.broker}` : 'not connected to a broker');
+  const status = document.getElementById('status');
+  status.textContent = `UID ${s.uid} · scope "${s.scope}" · ` +
+    (!s.online ? 'OFFLINE' : s.broker ? `connected to broker ${s.broker}` : 'not connected to a broker');
+  status.classList.toggle('offlineNode', !s.online);
+  const power = document.getElementById('power');
+  power.hidden = false;
+  power.textContent = s.online ? 'Take node offline' : 'Bring node online';
+  power.onclick = () => send({action: 'node-online', online: !s.online});
 
   for (const p of s.ports) {
     const section = document.querySelector(`#ports section[data-port="${p.id}"]`);
@@ -206,7 +228,18 @@ function render(s) {
       const overlap = p.fixtures.some(o => o !== f && f.address < o.address + o.footprint && o.address < f.address + f.footprint);
       card.classList.toggle('overlap', overlap);
       card.title = overlap ? 'Addresses overlap with another fixture on this output' : '';
+      card.classList.toggle('offline', !f.online);
+      card.classList.toggle('faulty', f.online && f.faults.length > 0);
       showBeam(card, f.channels);
+      if (!f.online) {
+        $(card, 'level').textContent = 'offline';
+        $(card, 'beam').style.background = 'none';
+        $(card, 'beam').classList.remove('strobe');
+      }
+      show($(card, 'online'), f.online);
+      for (const box of card.querySelectorAll('[data-fault]')) show(box, f.faults.includes(box.dataset.fault));
+      $(card, 'faultText').textContent = s.faultTypes.filter(t => f.faults.includes(t.key)).map(t => t.name).join(', ');
+      $(card, 'faultCount').textContent = f.faults.length ? `Faults (${f.faults.length})` : 'Faults';
       show($(card, 'name'), f.label);
       show($(card, 'mode'), f.personality);
       show($(card, 'address'), f.address);

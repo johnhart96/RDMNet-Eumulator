@@ -276,6 +276,8 @@ pub fn handle_rpt(node: &mut Node, my_uid: Uid, root: &RootPdu) -> Vec<Vec<u8>> 
 enum Ended {
     /// Settings changed: reconnect straight away.
     Reconfigured,
+    /// The dashboard took the node off the network.
+    Offline,
     Redirect(SocketAddrV4),
     Shutdown,
     Failed(String),
@@ -316,10 +318,14 @@ fn session(node: &Mutex<Node>, address: SocketAddrV4, stop: &AtomicBool) -> Ende
     let mut last_received = Instant::now();
     let mut last_sent = Instant::now();
     loop {
-        let (new_generation, by_llrp) = {
+        let (new_generation, by_llrp, online) = {
             let n = lock(node);
-            (n.config_generation, n.reconfigured_by_llrp)
+            (n.config_generation, n.reconfigured_by_llrp, n.online)
         };
+        // Vanish without a goodbye, as a node that lost power would.
+        if !online && !stop.load(Ordering::Relaxed) {
+            return Ended::Offline;
+        }
         let stopping = stop.load(Ordering::Relaxed);
         if stopping || new_generation != generation {
             let reason = if stopping {
@@ -444,6 +450,11 @@ pub fn run(node: Arc<Mutex<Node>>, mdns: Option<ServiceDaemon>, stop: Arc<Atomic
     let mut last_error = String::new();
     let mut searching_for = String::new();
     while !stop.load(Ordering::Relaxed) {
+        if !lock(&node).online {
+            searching_for.clear();
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        }
         let (scope, static_broker) = {
             let n = lock(&node);
             (n.scope.clone(), n.static_broker)
@@ -461,10 +472,15 @@ pub fn run(node: Arc<Mutex<Node>>, mdns: Option<ServiceDaemon>, stop: Arc<Atomic
             }
             continue;
         };
+        // Discovery takes a while; the node may have been taken offline meanwhile.
+        if !lock(&node).online {
+            continue;
+        }
         let ended = session(&node, address, &stop);
         let was_connected = lock(&node).comms.broker.take().is_some();
         match ended {
             Ended::Shutdown => break,
+            Ended::Offline => log!("Node offline: broker connection dropped"),
             Ended::Reconfigured => {
                 log!("Reconnecting with new settings");
                 searching_for.clear();

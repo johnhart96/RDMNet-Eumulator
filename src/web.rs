@@ -3,6 +3,7 @@
 use crate::node::{Fixture, MODELS, Node};
 use crate::sacn::Merger;
 use crate::setup::Edit;
+use crate::status::FAULTS;
 use crate::{lock, log};
 use serde_json::{Value, json};
 use std::io::Read;
@@ -30,6 +31,8 @@ fn fixture_json(f: &Fixture, levels: &[u8; 512]) -> Value {
         "address": f.address,
         "footprint": f.footprint(),
         "identify": f.identify,
+        "online": f.online,
+        "faults": f.faults.iter().map(|x| x.key).collect::<Vec<_>>(),
         "channels": channels,
     })
 }
@@ -39,7 +42,7 @@ pub fn state(node: &Node, merger: &Merger) -> Value {
         .endpoints
         .iter()
         .map(|e| {
-            let levels = if e.enabled {
+            let levels = if node.online && e.enabled {
                 merger.levels(e.universe)
             } else {
                 [0; 512]
@@ -74,6 +77,11 @@ pub fn state(node: &Node, merger: &Merger) -> Value {
         "scope": node.scope,
         "broker": node.comms.broker.map(|a| a.to_string()),
         "identify": node.identify,
+        "online": node.online,
+        "faultTypes": FAULTS
+            .iter()
+            .map(|x| json!({ "key": x.key, "name": x.name, "severity": x.severity_name() }))
+            .collect::<Vec<_>>(),
         "models": MODELS.iter().map(|m| m.name).collect::<Vec<_>>(),
         "ports": ports,
     })

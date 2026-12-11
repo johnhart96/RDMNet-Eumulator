@@ -4,6 +4,7 @@
 use crate::acn::{Cid, be16, be32, padded, unpadded};
 use crate::log;
 use crate::rdm::{self, RdmMessage, Uid, nr, pid};
+use crate::status::{self, Fault};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Instant;
 
@@ -121,6 +122,12 @@ pub struct Fixture {
     pub personality: u8,
     pub address: u16,
     pub identify: bool,
+    /// False while unplugged from the output. Not saved.
+    pub online: bool,
+    /// Faults currently raised. Not saved.
+    pub faults: Vec<&'static Fault>,
+    /// What STATUS_MESSAGES last returned.
+    pub(crate) last_status: Vec<u8>,
     default_label: String,
     pub(crate) default_address: u16,
 }
@@ -135,6 +142,9 @@ impl Fixture {
             personality: 1,
             address,
             identify: false,
+            online: true,
+            faults: Vec::new(),
+            last_status: Vec::new(),
             default_address: address,
         }
     }
@@ -217,6 +227,8 @@ pub struct Node {
     prefix_length: u8,
     pub label: String,
     pub identify: bool,
+    /// False while the dashboard has taken the node off the network.
+    pub online: bool,
     pub scope: String,
     pub search_domain: String,
     pub static_broker: Option<SocketAddrV4>,
@@ -300,6 +312,7 @@ impl Node {
             prefix_length: cfg.prefix_length,
             label: cfg.label,
             identify: false,
+            online: true,
             scope: cfg.scope,
             search_domain: "local.".into(),
             static_broker: cfg.static_broker,
@@ -328,7 +341,7 @@ impl Node {
                 self.endpoint(e)?
                     .fixtures
                     .iter()
-                    .position(|f| f.uid == get.dest)?,
+                    .position(|f| f.uid == get.dest && f.online)?,
             ),
         };
         self.execute(endpoint, idx, get).ok()
@@ -344,6 +357,17 @@ impl Node {
 
     pub fn take_updates(&mut self) -> Vec<(u16, RdmMessage)> {
         std::mem::take(&mut self.updates)
+    }
+
+    pub(crate) fn fixture_mut(&mut self, uid: Uid) -> Result<(u16, &mut Fixture), String> {
+        self.endpoints
+            .iter_mut()
+            .find_map(|e| {
+                let port = e.id;
+                let f = e.fixtures.iter_mut().find(|f| f.uid == uid)?;
+                Some((port, f))
+            })
+            .ok_or_else(|| format!("no fixture {uid}"))
     }
 
     pub fn endpoint(&self, id: u16) -> Option<&Endpoint> {
@@ -376,7 +400,11 @@ impl Node {
             }
             chosen
                 .iter()
-                .flat_map(|e| (0..e.fixtures.len()).map(move |i| (e.id, Some(i))))
+                .flat_map(|e| {
+                    (0..e.fixtures.len())
+                        .filter(|&i| e.fixtures[i].online)
+                        .map(move |i| (e.id, Some(i)))
+                })
                 .collect()
         };
 
@@ -577,7 +605,8 @@ impl Node {
                 let mut out = e.id.to_be_bytes().to_vec();
                 out.extend(e.change_number.to_be_bytes());
                 if p == pid::ENDPOINT_RESPONDERS {
-                    out.extend(e.fixtures.iter().flat_map(|f| f.uid.bytes()));
+                    let present = e.fixtures.iter().filter(|f| f.online);
+                    out.extend(present.flat_map(|f| f.uid.bytes()));
                 }
                 Ok(out)
             }
@@ -587,7 +616,7 @@ impl Node {
                 }
                 let uid = Uid::read(&data[2..]);
                 let e = self.endpoint_mut(be16(data))?;
-                if !e.fixtures.iter().any(|f| f.uid == uid) {
+                if !e.fixtures.iter().any(|f| f.uid == uid && f.online) {
                     return Err(nr::UNKNOWN_UID);
                 }
                 let mut out = data[..8].to_vec();
@@ -724,6 +753,9 @@ fn fixture_command(f: &mut Fixture, set: bool, p: u16, data: &[u8], hours: u32) 
         pid::SENSOR_DEFINITION,
         pid::SENSOR_VALUE,
         pid::DEVICE_HOURS,
+        pid::STATUS_MESSAGES,
+        pid::STATUS_ID_DESCRIPTION,
+        pid::CLEAR_STATUS_ID,
     ];
     match (p, set) {
         (pid::SUPPORTED_PARAMETERS, false) => Ok(u16_list(SUPPORTED)),
@@ -832,7 +864,11 @@ fn fixture_command(f: &mut Fixture, set: bool, p: u16, data: &[u8], hours: u32) 
             if n != 0 && !(set && n == 0xFF) {
                 return Err(nr::DATA_OUT_OF_RANGE);
             }
-            let present = 35i16 + (f.uid.device % 7) as i16;
+            let present = if f.faults.iter().any(|x| x.key == "overtemp") {
+                status::OVERHEATED
+            } else {
+                35 + (f.uid.device % 7) as i16
+            };
             let mut out = vec![n];
             for v in [present, 0, 0, 0] {
                 out.extend(v.to_be_bytes());
@@ -840,6 +876,14 @@ fn fixture_command(f: &mut Fixture, set: bool, p: u16, data: &[u8], hours: u32) 
             Ok(out)
         }
         (pid::DEVICE_HOURS, false) => Ok((1234 + hours).to_be_bytes().to_vec()),
+        (pid::STATUS_MESSAGES, false) => status::messages(f, data),
+        (pid::STATUS_ID_DESCRIPTION, false) => status::description(data),
+        (pid::CLEAR_STATUS_ID, true) => {
+            f.faults.clear();
+            f.last_status.clear();
+            log!("*** {} faults cleared by a controller", f.label);
+            Ok(vec![])
+        }
         _ if p == pid::DEVICE_INFO
             || p == pid::SOFTWARE_VERSION_LABEL
             || p == pid::SUPPORTED_PARAMETERS
@@ -941,7 +985,12 @@ mod tests {
                 pid::SUPPORTED_PARAMETERS,
                 &[],
             ));
-            for p in list.chunks(2).map(be16) {
+            // CLEAR_STATUS_ID can only be SET.
+            for p in list
+                .chunks(2)
+                .map(be16)
+                .filter(|&p| p != pid::CLEAR_STATUS_ID)
+            {
                 let arg: Vec<u8> = match p {
                     pid::COMPONENT_SCOPE
                     | pid::ENDPOINT_RESPONDERS
@@ -961,6 +1010,8 @@ mod tests {
                     pid::SLOT_DESCRIPTION => vec![0, 0],
                     pid::DMX_PERSONALITY_DESCRIPTION => vec![1],
                     pid::SENSOR_DEFINITION | pid::SENSOR_VALUE => vec![0],
+                    pid::STATUS_MESSAGES => vec![status::ERROR],
+                    pid::STATUS_ID_DESCRIPTION => vec![0, 0x21],
                     _ => vec![],
                 };
                 ack(run(&mut n, ep, uid, rdm::GET, p, &arg));

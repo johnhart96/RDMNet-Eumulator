@@ -79,6 +79,19 @@ the folder you run from. Once that file exists it takes the place of `--ports`,
 The page has no password. It is only reachable from this computer unless you change
 `--http`, and anyone who can reach it can change the setup.
 
+## Simulating problems
+
+- **Faults**: open **Faults** on a fixture and tick one or more (lamp failed to strike,
+  breaker tripped, over temperature and so on). The console is sent an RDM status
+  message when a fault is raised and again when it is cleared, and can ask for the
+  active ones at any time. Over temperature also raises the fixture's sensor reading.
+- **Fixture offline**: untick **Online**. The fixture leaves its output's responder
+  list, the console is told the list has changed, and requests to it are refused.
+- **Node offline**: **Take node offline** drops the broker connection without a goodbye
+  and stops answering LLRP and listening to sACN until you bring it back.
+
+Faults and offline states are not saved: restarting clears them.
+
 ## What is emulated
 
 - **LLRP**: the console can find the node and configure its scope without a broker.
@@ -88,7 +101,8 @@ The page has no password. It is only reachable from this computer unless you cha
   list and responders, port-to-universe patching, port mode and label, and read-only
   network interface details.
 - **Fixtures**: LED pars, moving heads and dimmers with start address, personalities,
-  slot descriptions, a temperature sensor, device hours, identify and factory reset.
+  slot descriptions, a temperature sensor, device hours, identify, factory reset and
+  status messages.
 - **sACN**: priority, highest-takes-precedence merge, per-address priority (`0xDD`),
   synchronisation, sequence checks and source loss. Preview data is ignored.
 
@@ -96,7 +110,7 @@ The page has no password. It is only reachable from this computer unless you cha
 
 - IPv4 only.
 - The number of outputs is set with `--ports` (with `--reset` once saved).
-- The scope, and identify states, are not saved.
+- The scope, identify states, faults and offline states are not saved.
 - The node's IP settings are reported but cannot be changed.
 - No sub-devices, queued messages or dynamic UIDs for fixtures.
 - The built-in broker is for testing: no EPT clients and no failover.

@@ -10,6 +10,7 @@ pub mod node;
 pub mod rdm;
 pub mod sacn;
 pub mod setup;
+pub mod status;
 pub mod web;
 
 use std::sync::{Mutex, MutexGuard};

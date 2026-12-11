@@ -65,6 +65,18 @@ pub enum Edit {
     RemoveFixture {
         uid: String,
     },
+    Fault {
+        uid: String,
+        fault: String,
+        active: bool,
+    },
+    FixtureOnline {
+        uid: String,
+        online: bool,
+    },
+    NodeOnline {
+        online: bool,
+    },
 }
 
 fn model_named(name: &str) -> Result<&'static Model, String> {
@@ -268,6 +280,9 @@ impl Node {
                 self.port_mut(port)?.fixtures.remove(i);
                 self.responders_changed(port)?;
             }
+            Edit::Fault { uid, fault, active } => self.set_fault(uid.parse()?, &fault, active)?,
+            Edit::FixtureOnline { uid, online } => self.set_fixture_online(uid.parse()?, online)?,
+            Edit::NodeOnline { online } => self.online = online,
         }
         Ok(())
     }
@@ -342,7 +357,7 @@ impl Node {
             .ok_or_else(|| format!("no fixture {uid}"))
     }
 
-    fn responders_changed(&mut self, port: u16) -> Result<(), &'static str> {
+    pub(crate) fn responders_changed(&mut self, port: u16) -> Result<(), &'static str> {
         self.port_mut(port)?.change_number += 1;
         self.announce(
             0,

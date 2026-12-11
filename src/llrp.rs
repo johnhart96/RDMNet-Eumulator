@@ -100,7 +100,7 @@ pub struct Reply {
 /// Work out what, if anything, to send in answer to a datagram.
 pub fn handle(node: &mut Node, bytes: &[u8]) -> Vec<Reply> {
     let Some(p) = parse(bytes) else { return vec![] };
-    if p.destination != node.cid && p.destination != BROADCAST_CID {
+    if !node.online || (p.destination != node.cid && p.destination != BROADCAST_CID) {
         return vec![];
     }
     let (cid, uid) = (node.cid, node.uid);

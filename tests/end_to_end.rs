@@ -213,6 +213,40 @@ fn console_discovers_and_controls_node() {
     assert_eq!(vector, rpt_vector::STATUS);
     assert_eq!(be16(&body[3..]), rpt_status::UNKNOWN_RPT_UID);
 
+    // A fault raised on the dashboard reaches the console unprompted.
+    let raise = format!(r#"{{"action":"fault","uid":"{fixture}","fault":"lamp","active":true}}"#);
+    lock(&node)
+        .edit(serde_json::from_str(&raise).unwrap())
+        .unwrap();
+    let m = console.next();
+    let (vector, header, inner) = RptHeader::parse(&m.data).unwrap();
+    assert_eq!(
+        (vector, header.dest, header.source_endpoint),
+        (rpt_vector::NOTIFICATION, Uid::ALL_CONTROLLERS, 2)
+    );
+    let update = &parse_rdm_list(inner).unwrap()[0];
+    assert_eq!((update.pid, update.src), (pid::STATUS_MESSAGES, fixture));
+
+    // Taking the node offline removes it; bringing it back reconnects it.
+    let power = |online: bool| {
+        let edit = format!(r#"{{"action":"node-online","online":{online}}}"#);
+        lock(&node)
+            .edit(serde_json::from_str(&edit).unwrap())
+            .unwrap();
+    };
+    power(false);
+    let (vector, removed) = console.client_list();
+    assert_eq!(
+        (vector, removed[0].uid),
+        (broker_vector::CLIENT_REMOVE, node_uid)
+    );
+    power(true);
+    let (vector, added) = console.client_list();
+    assert_eq!(
+        (vector, added[0].uid),
+        (broker_vector::CLIENT_ADD, node_uid)
+    );
+
     // Stopping the node removes it from the console's list.
     stop.store(true, Ordering::Relaxed);
     thread.join().unwrap();
