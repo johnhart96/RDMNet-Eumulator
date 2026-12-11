@@ -1,0 +1,9 @@
+/target
+
+# Written when you run the emulator
+/rdmnet-emulator.json
+/rdmnet-emulator.json.bak
+/rdmnet-emulator.json.tmp
+*.log
+
+.DS_Store

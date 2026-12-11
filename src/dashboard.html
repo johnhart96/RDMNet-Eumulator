@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RDMnet Emulator</title>
+<style>
+  body { margin: 0; padding: 16px; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
+  h2 { font-size: 15px; margin: 24px 0 6px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  input, select, button { background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 3px 6px; font: inherit; }
+  button { cursor: pointer; }
+  input[type=number] { width: 5.5em; }
+  label { font-weight: normal; font-size: 12px; color: #999; display: inline-flex; gap: 4px; align-items: center; }
+  .title { font-size: 18px; width: 20em; max-width: 100%; }
+  .dim { color: #888; }
+  .error { position: fixed; left: 16px; bottom: 16px; background: #7a1f1f; padding: 8px 12px; border-radius: 6px; }
+  .identify { outline: 3px solid #fc0; animation: blink .6s steps(2, start) infinite; }
+  @keyframes blink { to { outline-color: transparent; } }
+  .fixtures { display: flex; flex-wrap: wrap; gap: 8px; }
+  .fixture { background: #1c1c1c; border: 1px solid #1c1c1c; border-radius: 6px; padding: 8px; width: 170px; display: flex; flex-direction: column; gap: 4px; }
+  .fixture.overlap { border-color: #c60; }
+  .fixture input, .fixture select { width: 100%; box-sizing: border-box; }
+  .fixture label input { width: 5.5em; }
+  .lamp { height: 36px; border-radius: 4px; border: 1px solid #333; position: relative; overflow: hidden; }
+  .beam { position: absolute; inset: 0; }
+  .beam.strobe { animation: strobe var(--period) steps(1) infinite; }
+  @keyframes strobe { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .beam.strobe { animation: none; } }
+  .level { position: absolute; right: 4px; bottom: 4px; padding: 0 5px; border-radius: 3px; background: #000b; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .position { display: flex; gap: 8px; align-items: center; }
+  .position[hidden] { display: none; }
+  .pad { width: 52px; height: 52px; flex: none; position: relative; border: 1px solid #444; border-radius: 4px;
+         background: linear-gradient(#333, #333) 50% 0 / 1px 100% no-repeat, linear-gradient(#333, #333) 0 50% / 100% 1px no-repeat; }
+  .dot { position: absolute; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: #6cf; }
+  .small { font-size: 11px; }
+  .add { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .grid { display: grid; grid-template-columns: repeat(32, 1fr); gap: 1px; margin-top: 8px; }
+  .cell { height: 24px; position: relative; background: #1c1c1c; font-size: 10px; text-align: center; line-height: 24px; }
+  .cell i { position: absolute; left: 0; right: 0; bottom: 0; background: #2a6; opacity: .55; }
+  .cell b { position: relative; font-weight: normal; }
+</style>
+</head>
+<body>
+<input id="title" class="title" maxlength="32" aria-label="Node name">
+<div id="status" class="dim">Loading…</div>
+<div id="ports"></div>
+<div id="error" class="error" hidden></div>
+<script>
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $ = (root, name) => root.querySelector(`[data-f="${name}"]`);
+
+function colour(c) {
+  const dim = ('Dimmer' in c ? c.Dimmer : 255) / 255;
+  if (!('Red' in c)) { const v = Math.round((c.Dimmer || 0)); return `rgb(${v},${Math.round(v*.85)},${Math.round(v*.6)})`; }
+  const w = c.White || 0;
+  return `rgb(${['Red','Green','Blue'].map(k => Math.round(Math.min(255, c[k] + w) * dim)).join(',')})`;
+}
+
+// Intensity is the dimmer if there is one, otherwise the brightest colour.
+function intensity(c) {
+  const v = 'Dimmer' in c ? c.Dimmer : Math.max(0, ...['Red','Green','Blue','White'].map(k => c[k] || 0));
+  return Math.round(v / 2.55);
+}
+
+// Strobe channel: 0 is a steady beam, 1 to 255 flashes from 1 to 10 times a second.
+const strobeRate = c => c.Strobe ? 1 + (c.Strobe - 1) * 9 / 254 : 0;
+
+// 16-bit position as a fraction of full travel.
+const travel = (c, name) => (c[name] * 256 + (c[name + ' Fine'] || 0)) / 65535;
+
+function showBeam(card, c) {
+  const beam = $(card, 'beam'), rate = strobeRate(c);
+  beam.style.background = colour(c);
+  beam.classList.toggle('strobe', rate > 0);
+  if (rate) beam.style.setProperty('--period', `${(1 / rate).toFixed(2)}s`);
+  $(card, 'level').textContent = `${intensity(c)}%` + (rate ? ` · strobe ${rate.toFixed(1)} Hz` : '');
+  const position = $(card, 'position');
+  position.hidden = !('Pan' in c && 'Tilt' in c);
+  if (!position.hidden) {
+    const pan = travel(c, 'Pan'), tilt = travel(c, 'Tilt');
+    $(card, 'dot').style.left = `${pan * 100}%`;
+    $(card, 'dot').style.top = `${(1 - tilt) * 100}%`;
+    $(card, 'angles').innerHTML = `Pan ${(pan * 100).toFixed(1)}%<br>Tilt ${(tilt * 100).toFixed(1)}%`;
+  }
+}
+
+let errorTimer;
+function showError(text) {
+  const box = document.getElementById('error');
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => box.hidden = true, 5000);
+}
+
+async function send(edit) {
+  try {
+    const r = await fetch('/edit', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(edit) });
+    if (!r.ok) showError((await r.json().catch(() => ({}))).error || `Rejected (${r.status})`);
+  } catch { showError('Emulator not responding'); }
+  // Show what the node actually holds now, including after a refusal.
+  if (document.activeElement) document.activeElement.dataset.stale = '1';
+  refresh();
+}
+
+// Overwrite a field only when the user is not in the middle of editing it.
+function show(input, value) {
+  if (document.activeElement === input && !input.dataset.stale) return;
+  delete input.dataset.stale;
+  if (input.type === 'checkbox') input.checked = value;
+  else if (input.value !== String(value)) input.value = value;
+}
+
+const open = new Set();
+
+function build(s) {
+  const ports = document.getElementById('ports');
+  ports.innerHTML = s.ports.map(p => `
+    <section data-port="${p.id}">
+      <h2>Output ${p.id}
+        <label>Name <input data-f="label" maxlength="32"></label>
+        <label>Universe <input data-f="universe" type="number" min="0" max="63999" title="0 = unpatched"></label>
+        <label><input data-f="enabled" type="checkbox"> Enabled</label>
+      </h2>
+      <div class="dim small" data-f="sources"></div>
+      <div class="fixtures">${p.fixtures.map(f => `
+        <div class="fixture" data-uid="${f.uid}">
+          <div class="lamp"><div class="beam" data-f="beam"></div><span class="level" data-f="level"></span></div>
+          <div class="position" data-f="position" hidden>
+            <div class="pad" title="Pan across, tilt up"><div class="dot" data-f="dot"></div></div>
+            <div class="small" data-f="angles"></div>
+          </div>
+          <input data-f="name" maxlength="32" aria-label="Fixture name">
+          <div class="dim small">${esc(f.model)}<br>${f.uid}</div>
+          <select data-f="mode" aria-label="Mode">${f.modes.map((m, i) => `<option value="${i + 1}">${esc(m)}</option>`).join('')}</select>
+          <label>Address <input data-f="address" type="number" min="1" max="512"></label>
+          <div class="small" data-f="channels"></div>
+          <button data-f="remove">Remove</button>
+        </div>`).join('')}</div>
+      <div class="add">
+        <span class="dim small">Add</span>
+        <input data-f="count" type="number" min="1" max="64" value="1" aria-label="How many">
+        <select data-f="model" aria-label="Fixture type">${s.models.map(m => `<option>${esc(m)}</option>`).join('')}</select>
+        <label>at address <input data-f="start" type="number" min="1" max="512" placeholder="next"></label>
+        <button data-f="add">Add</button>
+      </div>
+      <details><summary class="dim small">All 512 slots</summary><div class="grid" data-f="grid"></div></details>
+    </section>`).join('');
+
+  for (const section of ports.querySelectorAll('section')) {
+    const port = Number(section.dataset.port);
+    $(section, 'label').onchange = e => send({action: 'port', port, label: e.target.value});
+    $(section, 'universe').onchange = e => send({action: 'port', port, universe: Number(e.target.value)});
+    $(section, 'enabled').onchange = e => send({action: 'port', port, enabled: e.target.checked});
+    $(section, 'add').onclick = () => {
+      const edit = {action: 'add-fixtures', port, model: $(section, 'model').value, count: Number($(section, 'count').value)};
+      if ($(section, 'start').value) edit.address = Number($(section, 'start').value);
+      send(edit);
+    };
+    const details = section.querySelector('details');
+    details.open = open.has(port);
+    details.ontoggle = () => details.open ? open.add(port) : open.delete(port);
+  }
+  for (const card of ports.querySelectorAll('.fixture')) {
+    const uid = card.dataset.uid;
+    $(card, 'name').onchange = e => send({action: 'fixture', uid, label: e.target.value});
+    $(card, 'mode').onchange = e => send({action: 'fixture', uid, mode: Number(e.target.value)});
+    $(card, 'address').onchange = e => send({action: 'fixture', uid, address: Number(e.target.value)});
+    $(card, 'remove').onclick = () => send({action: 'remove-fixture', uid});
+  }
+}
+
+let built = '';
+function render(s) {
+  // Rebuild only when fixtures come or go, so that typing is never interrupted.
+  const shape = JSON.stringify(s.ports.map(p => [p.id, p.fixtures.map(f => f.uid)]));
+  if (shape !== built) {
+    // Keep what was chosen in the "add" rows.
+    const chosen = [...document.querySelectorAll('#ports section')].map(x =>
+      [x.dataset.port, ['count', 'model', 'start'].map(n => $(x, n).value)]);
+    build(s);
+    built = shape;
+    for (const [port, values] of chosen) {
+      const x = document.querySelector(`#ports section[data-port="${port}"]`);
+      if (x) ['count', 'model', 'start'].forEach((n, i) => $(x, n).value = values[i]);
+    }
+  }
+  const title = document.getElementById('title');
+  show(title, s.label);
+  title.classList.toggle('identify', s.identify);
+  document.getElementById('status').textContent =
+    `UID ${s.uid} · scope "${s.scope}" · ` + (s.broker ? `connected to broker ${s.broker}` : 'not connected to a broker');
+
+  for (const p of s.ports) {
+    const section = document.querySelector(`#ports section[data-port="${p.id}"]`);
+    section.classList.toggle('identify', p.identify);
+    show($(section, 'label'), p.label);
+    show($(section, 'universe'), p.universe);
+    show($(section, 'enabled'), p.enabled);
+    $(section, 'sources').textContent = !p.universe ? 'unpatched' : p.sources.length
+      ? p.sources.map(x => `${x.name} (priority ${x.priority}${x.perAddress ? ', per-address' : ''}, ${x.packets} packets)`).join(' · ')
+      : 'no sACN source';
+    for (const f of p.fixtures) {
+      const card = section.querySelector(`[data-uid="${f.uid}"]`);
+      card.classList.toggle('identify', f.identify);
+      const overlap = p.fixtures.some(o => o !== f && f.address < o.address + o.footprint && o.address < f.address + f.footprint);
+      card.classList.toggle('overlap', overlap);
+      card.title = overlap ? 'Addresses overlap with another fixture on this output' : '';
+      showBeam(card, f.channels);
+      show($(card, 'name'), f.label);
+      show($(card, 'mode'), f.personality);
+      show($(card, 'address'), f.address);
+      $(card, 'channels').textContent = Object.entries(f.channels).map(([k, v]) => `${k} ${v}`).join(' · ');
+    }
+    if (open.has(p.id)) {
+      $(section, 'grid').innerHTML = p.levels.map((v, i) =>
+        `<div class="cell" title="Slot ${i + 1}"><i style="height:${v / 2.55}%"></i><b>${v}</b></div>`).join('');
+    }
+  }
+}
+
+document.getElementById('title').onchange = e => send({action: 'node', label: e.target.value});
+
+async function refresh() {
+  try { render(await (await fetch('/state.json')).json()); }
+  catch { document.getElementById('status').textContent = 'Emulator not responding'; }
+}
+async function poll() {
+  await refresh();
+  setTimeout(poll, 250);
+}
+poll();
+</script>
+</body>
+</html>

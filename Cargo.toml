@@ -1,0 +1,22 @@
+[package]
+name = "rdmnet-emulator"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "RDMnet (ANSI E1.33) DMX node emulator with an sACN (E1.31) receiver, for testing lighting consoles"
+readme = "README.md"
+license = "Apache-2.0"
+keywords = ["rdmnet", "rdm", "sacn", "dmx", "lighting"]
+# An application, not a library for crates.io.
+publish = false
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = "3.5.4"
+if-addrs = "0.16.0"
+mac_address = "1.2.2"
+mdns-sd = "0.22.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+socket2 = { version = "0.6.5", features = ["all"] }
+tiny_http = "0.12.0"
