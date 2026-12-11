@@ -1,5 +1,9 @@
 # RDMnet Emulator
 
+[![Build status](https://github.com/johnhart96/RDMNet-Eumulator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/johnhart96/RDMNet-Eumulator/actions/workflows/ci.yml?query=branch%3Amain)
+
+**[Download for macOS, Linux or Windows](https://github.com/johnhart96/RDMNet-Eumulator/releases)**
+
 A software DMX node for testing lighting consoles. It appears on the network as an
 RDMnet (ANSI E1.33) device with several DMX ports and virtual RDM fixtures, and it
 receives sACN (ANSI E1.31).
@@ -14,8 +18,8 @@ affiliated with or endorsed by ESTA or any manufacturer.
 
 ## Downloading a build
 
-Download the file for your system from the **Releases** page. There are builds for
-macOS (Apple silicon and Intel), Linux and Windows.
+Download the file for your system from the [Releases page](https://github.com/johnhart96/RDMNet-Eumulator/releases).
+There are builds for macOS (Apple silicon and Intel), Linux and Windows.
 
 Every push to `main` builds these and puts them on a draft release named after the
 version in `Cargo.toml`, replacing the previous draft. Drafts are visible only to the

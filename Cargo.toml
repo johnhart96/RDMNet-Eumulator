@@ -1,6 +1,6 @@
 [package]
 name = "rdmnet-emulator"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "RDMnet (ANSI E1.33) DMX node emulator with an sACN (E1.31) receiver, for testing lighting consoles"
