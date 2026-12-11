@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -15,8 +16,46 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+
+  # Downloadable programs for each push to main, once the tests pass.
+  build:
+    needs: test
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-apple-silicon, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macos-intel, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: linux-x86_64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          mkdir -p package dist
+          cp README.md LICENSE package/
+          if [[ "${{ runner.os }}" == Windows ]]; then
+            cp target/${{ matrix.target }}/release/rdmnet-emulator.exe package/
+            cp package/* dist/
+          else
+            cp target/${{ matrix.target }}/release/rdmnet-emulator package/
+            # A tar file keeps the program executable after download.
+            tar -czf dist/rdmnet-emulator-${{ matrix.name }}.tar.gz -C package .
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rdmnet-emulator-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error

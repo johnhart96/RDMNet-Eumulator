@@ -12,6 +12,18 @@ You need [Rust](https://rustup.rs) 1.88 or later. It is developed on macOS.
 This is a test tool, not a certified implementation of either standard, and it is not
 affiliated with or endorsed by ESTA or any manufacturer.
 
+## Downloading a build
+
+Every push to `main` builds the program for macOS (Apple silicon and Intel), Linux
+and Windows. Open the **Actions** tab, choose the latest run and download the file
+for your system from **Artifacts**. You need to be signed in to GitHub, and builds
+are deleted after a while (90 days by default).
+
+The programs are not code-signed. On macOS, after unpacking, run
+`xattr -d com.apple.quarantine rdmnet-emulator` before starting it; Windows may ask
+you to confirm that you want to run it. Then run `rdmnet-emulator` with the options
+below, in place of `cargo run --release --`.
+
 ## Running it
 
 ```sh
