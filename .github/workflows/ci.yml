@@ -59,3 +59,51 @@ jobs:
           name: rdmnet-emulator-${{ matrix.name }}
           path: dist/
           if-no-files-found: error
+
+  # Once every build has succeeded, put them on a draft release for the version in
+  # Cargo.toml. Nothing is public until the draft is published by hand.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One at a time, so that two quick pushes cannot both create the draft.
+    concurrency:
+      group: draft-release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: rdmnet-emulator-*
+      - name: Create or replace the draft
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag="v$version"
+
+          if [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "::notice::main has moved on; leaving the draft to the newer run"
+            exit 0
+          fi
+          # Drafts are listed here, and a published release is never touched.
+          draft=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
+          if [[ "$draft" == false ]]; then
+            echo "::notice::$tag is already published; raise the version in Cargo.toml for a new draft"
+            exit 0
+          fi
+
+          mkdir release
+          cp artifacts/*/*.tar.gz release/
+          (cd artifacts/rdmnet-emulator-windows-x86_64 &&
+            zip -q ../../release/rdmnet-emulator-windows-x86_64.zip ./*)
+
+          if [[ "$draft" == true ]]; then
+            gh release delete "$tag" --yes
+          fi
+          gh release create "$tag" release/* --draft --target "$GITHUB_SHA" \
+            --title "$tag" --generate-notes \
+            --notes "Built from commit $GITHUB_SHA. The programs are not code-signed; see the README."

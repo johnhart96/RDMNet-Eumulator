@@ -14,10 +14,13 @@ affiliated with or endorsed by ESTA or any manufacturer.
 
 ## Downloading a build
 
-Every push to `main` builds the program for macOS (Apple silicon and Intel), Linux
-and Windows. Open the **Actions** tab, choose the latest run and download the file
-for your system from **Artifacts**. You need to be signed in to GitHub, and builds
-are deleted after a while (90 days by default).
+Download the file for your system from the **Releases** page. There are builds for
+macOS (Apple silicon and Intel), Linux and Windows.
+
+Every push to `main` builds these and puts them on a draft release named after the
+version in `Cargo.toml`, replacing the previous draft. Drafts are visible only to the
+maintainers until published. Once a version is published, raise the version number to
+get a new draft.
 
 The programs are not code-signed. On macOS, after unpacking, run
 `xattr -d com.apple.quarantine rdmnet-emulator` before starting it; Windows may ask
